@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Cấu hình Nginx HOST + SSL/TLS (idempotent: chạy lại nhiều lần vẫn an toàn).
-#  - Chưa có chứng chỉ: bật Nginx HTTP -> certbot --nginx (KHÔNG dùng certonly)
-#  - Luôn: cài cấu hình HTTPS đầy đủ của repo -> nginx -t -> reload
+# Cấu hình Nginx HOST + SSL/TLS (chạy lại nhiều lần vẫn an toàn).
+#  1) Chưa có site: cài file deploy/nginx/hoanganhproj2.conf (chỉ HTTP :80) -> nginx -t -> reload
+#  2) Chưa có chứng chỉ: certbot --nginx tự xin chứng chỉ, tự sửa file site thêm khối 443 + redirect
+#  3) Đã có chứng chỉ: KHÔNG ghi đè file site (tránh xóa phần certbot đã thêm); gia hạn do certbot.timer lo
 # Cần root (hoặc sudo không hỏi mật khẩu). Email lấy từ biến EMAIL hoặc CERTBOT_EMAIL trong .env
 set -euo pipefail
-[ "$(id -u)" -eq 0 ] || exec sudo -n bash "$(readlink -f "$0")" "$@"
+[ "$(id -u)" -eq 0 ] || exec sudo -n env EMAIL="${EMAIL:-}" DOMAIN="${DOMAIN:-}" bash "$(readlink -f "$0")" "$@"
 
 DOMAIN="${DOMAIN:-hoanganhproj2.hoanganhplus01.io.vn}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -20,22 +21,19 @@ if [ ! -f "$CERT" ]; then
   fi
   [ -n "$EMAIL" ] || { echo "Chưa có chứng chỉ và thiếu email (EMAIL hoặc CERTBOT_EMAIL trong .env)"; exit 1; }
 
-  echo "== Bước 1: Nginx HTTP =="
-  install -m 644 "$NGINX_SRC/hoanganhproj2.bootstrap.conf" "$SITE"
+  echo "== Bước 1: cài site Nginx (HTTP) =="
+  install -m 644 "$NGINX_SRC/hoanganhproj2.conf" "$SITE"
   ln -sf "$SITE" /etc/nginx/sites-enabled/hoanganhproj2.conf
   nginx -t
   systemctl enable --now nginx
   systemctl reload nginx
 
-  echo "== Bước 2: xin chứng chỉ bằng certbot --nginx =="
+  echo "== Bước 2: certbot --nginx tự xin chứng chỉ + thêm HTTPS + redirect =="
   certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --no-eff-email --redirect
 else
-  echo "Đã có chứng chỉ cho $DOMAIN, bỏ qua bước xin chứng chỉ."
+  echo "Đã có chứng chỉ cho $DOMAIN, giữ nguyên cấu hình certbot đã tạo."
 fi
 
-echo "== Bước 3: cài cấu hình HTTPS đầy đủ (TLS tự viết) =="
-install -m 644 "$NGINX_SRC/hoanganhproj2.conf" "$SITE"
-ln -sf "$SITE" /etc/nginx/sites-enabled/hoanganhproj2.conf
 nginx -t
 systemctl reload nginx
 echo "Nginx host + SSL/TLS: OK"
